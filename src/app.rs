@@ -149,9 +149,12 @@ impl App {
     fn sync_auto_mute(&mut self) {
         let previous = self.last_mute_reasons;
         // 蓋や画面の状態を判定できないときは、前回の判定を引き継ぐ。
-        let screens_off =
-            lid::all_screens_off(lid::current_lid_state(), lid::has_external_display())
-                .unwrap_or_else(|| previous.is_some_and(|reasons| reasons.screens_off));
+        let screens_off = lid::all_screens_off(
+            lid::current_lid_state(),
+            lid::has_external_display(),
+            lid::builtin_brightness(),
+        )
+        .unwrap_or_else(|| previous.is_some_and(|reasons| reasons.screens_off));
         let current = MuteReasons {
             quiet_hours: quiet_hours::should_mute_now(),
             screens_off,
