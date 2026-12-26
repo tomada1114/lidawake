@@ -55,9 +55,21 @@ pub fn all_screens_off(lid: LidState, has_external_display: Option<bool>) -> Opt
 unsafe extern "C" {
     fn CGGetOnlineDisplayList(max_displays: u32, displays: *mut u32, count: *mut u32) -> i32;
     fn CGDisplayIsBuiltin(display: u32) -> u32;
+    fn CGDisplayVendorNumber(display: u32) -> u32;
+    fn CGDisplayModelNumber(display: u32) -> u32;
 }
 
-/// 内蔵以外のディスプレイがつながっているか。一覧を取得できなければ `None`。
+/// 実物の外部ディスプレイか。
+///
+/// 蓋を閉じたまま外部ディスプレイが外れる（電源を切った場合を含む）と、macOSは画面が1枚もない状態を
+/// 避けるため、vendor `unkn`・model `virt` の仮想ディスプレイを加える。画面は点いていないので数えない。
+fn is_real_external(is_builtin: bool, vendor: u32, model: u32) -> bool {
+    const PLACEHOLDER_VENDOR: u32 = u32::from_be_bytes(*b"unkn");
+    const PLACEHOLDER_MODEL: u32 = u32::from_be_bytes(*b"virt");
+    !is_builtin && (vendor, model) != (PLACEHOLDER_VENDOR, PLACEHOLDER_MODEL)
+}
+
+/// 実物の外部ディスプレイがつながっているか。一覧を取得できなければ `None`。
 pub fn has_external_display() -> Option<bool> {
     let mut displays = [0u32; MAX_DISPLAYS];
     let mut count = 0u32;
@@ -69,11 +81,13 @@ pub fn has_external_display() -> Option<bool> {
     }
     let online = &displays[..(count as usize).min(MAX_DISPLAYS)];
     // SAFETY: 一覧で得たディスプレイIDを渡すだけで、ポインタは扱わない。
-    Some(
-        online
-            .iter()
-            .any(|&id| unsafe { CGDisplayIsBuiltin(id) } == 0),
-    )
+    Some(online.iter().any(|&id| unsafe {
+        is_real_external(
+            CGDisplayIsBuiltin(id) != 0,
+            CGDisplayVendorNumber(id),
+            CGDisplayModelNumber(id),
+        )
+    }))
 }
 
 #[cfg(test)]
@@ -108,6 +122,23 @@ mod tests {
     fn unexpected_value_is_unknown() {
         let output = "  |   \"AppleClamshellState\" = 1\n";
         assert_eq!(parse_clamshell_state(output), LidState::Unknown);
+    }
+
+    #[test]
+    fn real_external_cases() {
+        let cases = [
+            (true, 1552, 41042, false),               // 内蔵
+            (false, 4268, 53576, true),               // 外部（DELL P2423DE）
+            (false, 0x756e_6b6e, 0x7669_7274, false), // 画面がないときの仮想ディスプレイ
+            (false, 0x756e_6b6e, 1, true),            // ベンダー不明の実物
+        ];
+        for (is_builtin, vendor, model, expected) in cases {
+            assert_eq!(
+                is_real_external(is_builtin, vendor, model),
+                expected,
+                "builtin={is_builtin} vendor={vendor:#x} model={model:#x}"
+            );
+        }
     }
 
     #[test]
